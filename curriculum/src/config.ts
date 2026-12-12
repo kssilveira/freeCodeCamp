@@ -20,6 +20,8 @@ export const CURRICULUM_LOCALE = process.env.CURRICULUM_LOCALE;
 export const SHOW_UPCOMING_CHANGES =
   process.env.SHOW_UPCOMING_CHANGES === 'true';
 
+export const FCC_UPCOMING_ONLY = process.env.FCC_UPCOMING_ONLY === 'true';
+
 export const FCC_CHALLENGE_ID = process.env.FCC_CHALLENGE_ID
   ? process.env.FCC_CHALLENGE_ID.trim()
   : undefined;
