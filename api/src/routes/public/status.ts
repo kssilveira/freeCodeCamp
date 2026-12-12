@@ -1,3 +1,4 @@
+// bench: archetype 3 (api-only)
 import { type FastifyPluginCallbackTypebox } from '@fastify/type-provider-typebox';
 
 import { DEPLOYMENT_VERSION } from '../../utils/env.js';
