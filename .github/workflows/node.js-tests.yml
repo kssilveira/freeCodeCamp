@@ -58,19 +58,20 @@ jobs:
       - name: Check format of sample.env
         run: docker run --rm -v `pwd`:/app -w /app dotenvlinter/dotenv-linter check --ignore-checks UnorderedKey sample.env
 
-      - name: Use Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Test PR triage scripts
-        run: node --test '.github/scripts/**/*.test.js'
-
       - name: Install pnpm
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
+
+      - name: Test PR triage scripts
+        run: node --test '.github/scripts/**/*.test.js'
 
       - name: Setup Turbo Cache
         uses: ./.github/actions/setup-turbo-cache
@@ -131,16 +132,17 @@ jobs:
             turbo-build-${{ github.base_ref || 'main' }}-
             turbo-build-main-
 
-      - name: Use Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-
       - name: Install pnpm
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
 
       - name: Setup Turbo Cache
         uses: ./.github/actions/setup-turbo-cache
@@ -224,16 +226,17 @@ jobs:
             turbo-test-${{ github.base_ref || 'main' }}-
             turbo-test-main-
 
-      - name: Use Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-
       - name: Install pnpm
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
 
       - name: Setup Turbo Cache
         uses: ./.github/actions/setup-turbo-cache
@@ -285,16 +288,17 @@ jobs:
             turbo-test-upcoming-${{ github.base_ref || 'main' }}-
             turbo-test-upcoming-main-
 
-      - name: Use Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-
       - name: Install pnpm
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
 
       - name: Setup Turbo Cache
         uses: ./.github/actions/setup-turbo-cache
@@ -351,16 +355,17 @@ jobs:
             turbo-test-i18n-${{ matrix.locale }}-${{ github.base_ref || 'main' }}-
             turbo-test-i18n-${{ matrix.locale }}-main-
 
-      - name: Use Node.js
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version-file: .nvmrc
-
       - name: Install pnpm
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: 'pnpm'
 
       - name: Setup Turbo Cache
         uses: ./.github/actions/setup-turbo-cache
