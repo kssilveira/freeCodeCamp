@@ -216,15 +216,13 @@ jobs:
         if: ${{ ! startsWith(github.ref_name, 'prod') }}
         with:
           path: .turbo
-          # Scope keys per job and fall back to base/main, then Build's setup cache.
+          # Scope keys per job and fall back only to this job's base/main cache
+          # (cross-job build fallbacks match on the PR ref before checking main).
           key: turbo-test-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             turbo-test-${{ github.ref_name }}-
             turbo-test-${{ github.base_ref || 'main' }}-
             turbo-test-main-
-            turbo-build-${{ github.ref_name }}-
-            turbo-build-${{ github.base_ref || 'main' }}-
-            turbo-build-main-
 
       - name: Use Node.js
         uses: actions/setup-node@v7.1.0
@@ -279,15 +277,13 @@ jobs:
         if: ${{ ! startsWith(github.ref_name, 'prod') }}
         with:
           path: .turbo
-          # Scope keys per job and fall back to base/main, then Build's setup cache.
+          # Scope keys per job and fall back only to this job's base/main cache
+          # (cross-job build fallbacks match on the PR ref before checking main).
           key: turbo-test-upcoming-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             turbo-test-upcoming-${{ github.ref_name }}-
             turbo-test-upcoming-${{ github.base_ref || 'main' }}-
             turbo-test-upcoming-main-
-            turbo-build-${{ github.ref_name }}-
-            turbo-build-${{ github.base_ref || 'main' }}-
-            turbo-build-main-
 
       - name: Use Node.js
         uses: actions/setup-node@v7.1.0
@@ -354,9 +350,6 @@ jobs:
             turbo-test-i18n-${{ matrix.locale }}-${{ github.ref_name }}-
             turbo-test-i18n-${{ matrix.locale }}-${{ github.base_ref || 'main' }}-
             turbo-test-i18n-${{ matrix.locale }}-main-
-            turbo-build-${{ github.ref_name }}-
-            turbo-build-${{ github.base_ref || 'main' }}-
-            turbo-build-main-
 
       - name: Use Node.js
         uses: actions/setup-node@v7.1.0
