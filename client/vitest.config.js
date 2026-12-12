@@ -20,7 +20,8 @@ export default defineConfig({
         test: {
           include: '**/*.test.{js,ts}',
           name: 'js',
-          environment: 'node'
+          environment: 'node',
+          setupFiles: 'vitest-setup-node.js'
         }
       }
     ]

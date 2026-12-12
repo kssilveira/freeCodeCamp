@@ -18,7 +18,7 @@ function getBlockWeight(spec) {
   const cached = blockWeights.get(blockName);
   if (cached !== undefined) return cached;
 
-  let weight = 1;
+  let weight;
   try {
     const raw = readFileSync(
       resolve(import.meta.dirname, 'structure/blocks', `${blockName}.json`),
