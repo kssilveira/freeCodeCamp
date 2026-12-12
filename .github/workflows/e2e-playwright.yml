@@ -6,8 +6,8 @@ permissions:
   contents: read
 
 jobs:
-  playwright-run:
-    name: Run Playwright Tests
+  playwright-shard:
+    name: Run Playwright Tests (${{ matrix.browsers }}, shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-26.04
     env:
       # These tests use Playwright's browser, not Puppeteer's.
@@ -17,6 +17,7 @@ jobs:
       matrix:
         # Extend this to include firefox and webkit once chromium is working.
         browsers: [chromium]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Set Action Environment Variables
@@ -32,7 +33,7 @@ jobs:
         uses: actions/download-artifact@v8.0.1
         with:
           name: client-artifact
-          path: client/public
+          path: client-artifact
 
       - name: Checkout client-config
         uses: actions/checkout@v7.0.1
@@ -41,19 +42,11 @@ jobs:
           path: client-config
           persist-credentials: false
 
-      - name: Move serve.json to Public Folder
-        run: cp client-config/serve.json client/public/serve.json
-
       - name: Download Api Artifact
         uses: actions/download-artifact@v8.0.1
         with:
           name: api-artifact
           path: api-artifact
-
-      - name: Load API Image
-        run: |
-          docker load < api-artifact/api-artifact.tar
-          rm api-artifact/api-artifact.tar
 
       - name: Use Node.js
         uses: actions/setup-node@v7.1.0
@@ -66,35 +59,81 @@ jobs:
         with:
           run_install: false
 
-      - name: Install Dependencies
-        run: pnpm install
-
       - name: Set freeCodeCamp Environment Variables (needed by api)
         run: |
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           cp sample.env .env # for docker compose
 
-      - name: Install playwright dependencies
-        run: pnpm exec playwright install --with-deps --only-shell ${{ matrix.browsers }}
-
-      - name: Install
-        run: pnpm install
-
-      - name: Start apps
+      - name: Prepare E2E environment and start apps
         run: |
-          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml -f docker/docker-compose.e2e.yml up -d
-          pnpm run serve:client-ci &
-          sleep 10
+          set -euo pipefail
+
+          (
+            mkdir -p client/public
+            tar -I zstd -xf client-artifact/client-public.tar.zst -C client/public
+            rm -rf client-artifact
+            cp client-config/serve.json client/public/serve.json
+          ) &
+          CLIENT_PID=$!
+
+          (
+            zstd -dc api-artifact/api-artifact.tar.zst | docker load
+            rm -rf api-artifact
+          ) &
+          LOAD_PID=$!
+
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          COMPOSE_PID=$!
+
+          pnpm install
+          pnpm exec playwright install --with-deps --only-shell ${{ matrix.browsers }}
+
+          wait "$CLIENT_PID"
+          wait "$LOAD_PID"
+          wait "$COMPOSE_PID"
+
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml -f docker/docker-compose.e2e.yml up -d api
+          pnpm run serve:client-ci >/tmp/client-serve.log 2>&1 &
+
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8000 >/dev/null && curl -sf http://127.0.0.1:3000/status/ready >/dev/null; then
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "Timed out waiting for client/api readiness"
+              cat /tmp/client-serve.log || true
+              exit 1
+            fi
+            sleep 1
+          done
 
       - name: Seed Exam Data
         run: pnpm run seed:exams
 
       - name: Run playwright tests
-        run: pnpm run playwright:run --project=${{ matrix.browsers }}
+        run: pnpm run playwright:run --project=${{ matrix.browsers }} --shard=${{ matrix.shard }}/8
 
       - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
         with:
-          name: playwright-report-${{ matrix.browsers }}
+          name: playwright-report-${{ matrix.browsers }}-shard-${{ matrix.shard }}
           path: e2e/playwright/reporter
           retention-days: 7
+
+  playwright-run:
+    name: Run Playwright Tests
+    needs: playwright-shard
+    if: always()
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        browsers: [chromium]
+
+    steps:
+      - name: Verify Playwright Shards
+        run: |
+          if [ "${{ needs.playwright-shard.result }}" != "success" ]; then
+            echo "Playwright shards failed (result: ${{ needs.playwright-shard.result }})"
+            exit 1
+          fi

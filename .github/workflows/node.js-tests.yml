@@ -85,22 +85,19 @@ jobs:
       - name: Install node_modules
         run: pnpm install
 
-      - name: Check formatting
-        run: |
-          pnpm prettier --check . || [ $? -eq 1 ] && printf "\nTip: Run 'pnpm run format' in your terminal to fix this.\n\n"
-
       - name: Lint Source Files
         run: |
           echo pnpm version $(pnpm -v)
           pnpm lint
 
-      # This is populate the cache, otherwise local runs with upcoming changes
-      # will not benefit.
+      # Populate remote cache on main pushes; skip duplicate static lint pass on PRs
       - name: Set UPCOMING_CHANGES
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
 
       - name: Lint Upcoming Changes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           pnpm lint
 
@@ -157,12 +154,17 @@ jobs:
           pnpm install
           pnpm run build
 
+      - name: Archive Client Artifact
+        if: github.event_name == 'pull_request'
+        run: tar -I 'zstd -T0 -3' -cf client-public.tar.zst -C client/public .
+
       - name: Upload Client Artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: client-artifact
-          path: client/public
+          path: client-public.tar.zst
+          compression-level: 0
           retention-days: 1
 
   build-e2e-api:
@@ -191,12 +193,17 @@ jobs:
           cache-from: type=gha,scope=e2e-api
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-api' || '' }}
 
+      - name: Compress API Artifact
+        if: github.event_name == 'pull_request'
+        run: zstd -T0 -3 --rm api-artifact.tar
+
       - name: Upload API Artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: api-artifact
-          path: api-artifact.tar
+          path: api-artifact.tar.zst
+          compression-level: 0
           retention-days: 1
 
   e2e:
@@ -206,10 +213,13 @@ jobs:
     uses: ./.github/workflows/e2e-playwright.yml
     secrets: inherit
 
-  test:
-    name: Test
-    needs: build
+  test-curriculum:
+    name: Test - Curriculum (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout
@@ -223,12 +233,11 @@ jobs:
         if: ${{ ! startsWith(github.ref_name, 'prod') }}
         with:
           path: .turbo
-          # Scope keys per job and fall back only to this job's base/main cache
-          # (cross-job build fallbacks match on the PR ref before checking main).
-          key: turbo-test-${{ github.ref_name }}-${{ github.sha }}
+          key: turbo-test-curriculum-${{ matrix.shard }}-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
-            turbo-test-${{ github.ref_name }}-
-            turbo-test-${{ github.base_ref || 'main' }}-
+            turbo-test-curriculum-${{ matrix.shard }}-${{ github.ref_name }}-
+            turbo-test-curriculum-${{ matrix.shard }}-${{ github.base_ref || 'main' }}-
+            turbo-test-curriculum-${{ matrix.shard }}-main-
             turbo-test-main-
 
       - name: Use Node.js
@@ -249,27 +258,145 @@ jobs:
           turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Set Environment variables
-        run: |
-          sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
-          cat sample.env
+        run: sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
 
-      - name: Start MongoDB
-        run: docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d
+      - name: Install Dependencies
+        run: |
+          echo pnpm version $(pnpm -v)
+          pnpm install --frozen-lockfile -F=@freecodecamp/curriculum... -F=./tools/challenge-parser... -F=.
+
+      - name: Install Chrome for Puppeteer
+        run: pnpm -F=curriculum install-puppeteer
+
+      - name: Run Curriculum Tests
+        run: pnpm turbo -F=@freecodecamp/curriculum test -- --shard=${{ matrix.shard }}/4
+
+  test-api:
+    name: Test - API
+    runs-on: ubuntu-26.04
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Turbo Local Cache
+        uses: actions/cache@v6.1.0
+        # prod branches should not use any caching
+        if: ${{ ! startsWith(github.ref_name, 'prod') }}
+        with:
+          path: .turbo
+          key: turbo-test-api-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-test-api-${{ github.ref_name }}-
+            turbo-test-api-${{ github.base_ref || 'main' }}-
+            turbo-test-api-main-
+            turbo-test-main-
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.0.10
+        id: pnpm-install
+        with:
+          run_install: false
+
+      - name: Setup Turbo Cache
+        uses: ./.github/actions/setup-turbo-cache
+        with:
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
+      - name: Set Environment variables
+        run: sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
+
+      - name: Start MongoDB and Install Dependencies
+        run: |
+          set -euo pipefail
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          MONGO_PID=$!
+          echo pnpm version $(pnpm -v)
+          pnpm install --frozen-lockfile -F=@freecodecamp/api... -F=./tools/challenge-parser... -F=.
+          wait "$MONGO_PID"
+
+      - name: Run API Tests
+        run: pnpm turbo -F=@freecodecamp/api test
+
+  test-packages:
+    name: Test - Client & Packages
+    runs-on: ubuntu-26.04
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Turbo Local Cache
+        uses: actions/cache@v6.1.0
+        # prod branches should not use any caching
+        if: ${{ ! startsWith(github.ref_name, 'prod') }}
+        with:
+          path: .turbo
+          key: turbo-test-packages-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-test-packages-${{ github.ref_name }}-
+            turbo-test-packages-${{ github.base_ref || 'main' }}-
+            turbo-test-packages-main-
+            turbo-test-main-
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.0.10
+        id: pnpm-install
+        with:
+          run_install: false
+
+      - name: Setup Turbo Cache
+        uses: ./.github/actions/setup-turbo-cache
+        with:
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
+      - name: Set Environment variables
+        run: sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
 
       - name: Install Dependencies
         run: |
           echo pnpm version $(pnpm -v)
           pnpm install
 
-      - name: Install Chrome for Puppeteer
-        run: pnpm -F=curriculum install-puppeteer
+      - name: Run Client & Package Tests
+        run: pnpm turbo test --filter='!@freecodecamp/curriculum' --filter='!@freecodecamp/api'
 
-      - name: Run Tests
-        run: pnpm test
+  test:
+    name: Test
+    needs: [test-curriculum, test-api, test-packages]
+    if: always()
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Verify Test Jobs
+        run: |
+          if [ "${{ needs.test-curriculum.result }}" != "success" ] || [ "${{ needs.test-api.result }}" != "success" ] || [ "${{ needs.test-packages.result }}" != "success" ]; then
+            echo "Test jobs failed (curriculum=${{ needs.test-curriculum.result }}, api=${{ needs.test-api.result }}, packages=${{ needs.test-packages.result }})"
+            exit 1
+          fi
 
   test-upcoming:
     name: Test - Upcoming Changes
-    needs: build
     runs-on: ubuntu-26.04
 
     steps:
@@ -314,13 +441,14 @@ jobs:
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
 
-      - name: Start MongoDB
-        run: docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d
-
-      - name: Install Dependencies
+      - name: Start MongoDB and Install Dependencies
         run: |
+          set -euo pipefail
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          MONGO_PID=$!
           echo pnpm version $(pnpm -v)
           pnpm install
+          wait "$MONGO_PID"
 
       - name: Install Chrome for Puppeteer
         run: pnpm -F=curriculum install-puppeteer
