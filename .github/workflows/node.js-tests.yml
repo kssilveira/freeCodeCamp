@@ -209,7 +209,6 @@ jobs:
 
   test:
     name: Test
-    needs: build
     runs-on: ubuntu-26.04
 
     steps:
@@ -271,7 +270,6 @@ jobs:
 
   test-upcoming:
     name: Test - Upcoming Changes
-    needs: build
     runs-on: ubuntu-26.04
 
     steps:
