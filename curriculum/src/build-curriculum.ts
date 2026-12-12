@@ -28,6 +28,12 @@ import {
 } from './file-handler.js';
 import { SHOW_UPCOMING_CHANGES } from './config.js';
 const log = debug('fcc:build-curriculum');
+const commentMapCache = new Map<string, CommentDictionary>();
+const validatedBlockKeys = new Set<string>();
+const superblockStructureCache = new Map<
+  string,
+  ReturnType<typeof addBlockStructure>
+>();
 
 /**
  * Creates a BlockCreator instance for a specific language with appropriate configuration
@@ -99,6 +105,10 @@ export function createCommentMap(
   dictionariesDir: string,
   targetDictionariesDir: string
 ): CommentDictionary {
+  const cacheKey = `${dictionariesDir}\0${targetDictionariesDir}`;
+  const cached = commentMapCache.get(cacheKey);
+  if (cached) return cached;
+
   log(
     `Creating comment map from ${dictionariesDir} and ${targetDictionariesDir}`
   );
@@ -160,6 +170,7 @@ export function createCommentMap(
     allComments[comment]!.english = comment;
   });
 
+  commentMapCache.set(cacheKey, allComments);
   return allComments;
 }
 
@@ -364,6 +375,9 @@ export function getSuperblocks(
 }
 
 function validateBlocks(superblocks: SuperBlocks[], blockStructureDir: string) {
+  const cacheKey = `${blockStructureDir}\0${superblocks.join(',')}`;
+  if (validatedBlockKeys.has(cacheKey)) return;
+
   const withSuperblockStructure = addSuperblockStructure(superblocks, true);
   const blockInSuperblocks = withSuperblockStructure
     .flatMap(({ blocks }) => blocks)
@@ -388,6 +402,7 @@ function validateBlocks(superblocks: SuperBlocks[], blockStructureDir: string) {
       );
     }
   }
+  validatedBlockKeys.add(cacheKey);
 }
 
 export async function parseCurriculumStructure(filter?: Filter) {
@@ -402,9 +417,14 @@ export async function parseCurriculumStructure(filter?: Filter) {
 
   validateBlocks(curriculum.superblocks, blockStructureDir);
 
-  const superblockList = addBlockStructure(
-    addSuperblockStructure(curriculum.superblocks)
-  );
+  const structureKey = `${blockStructureDir}\0${String(SHOW_UPCOMING_CHANGES)}\0${curriculum.superblocks.join(',')}`;
+  let superblockList = superblockStructureCache.get(structureKey);
+  if (!superblockList) {
+    superblockList = addBlockStructure(
+      addSuperblockStructure(curriculum.superblocks)
+    );
+    superblockStructureCache.set(structureKey, superblockList);
+  }
   const refinedFilter = closestFilters(superblockList, filter);
   if (!isEmpty(filter)) {
     console.log('Applied filter:', refinedFilter);
@@ -451,13 +471,15 @@ export async function buildCurriculum(lang: string, filters?: Filter) {
     fullCurriculum[superblock.name] = processedSuperblock;
   }
 
-  for (const cert of certifications) {
-    const certPath = resolve(contentDir, 'certifications', `${cert}.yml`);
-    if (!existsSync(certPath)) {
-      throw Error(`Certification file not found: ${certPath}`);
+  if (!filters?.block && !filters?.challengeId) {
+    for (const cert of certifications) {
+      const certPath = resolve(contentDir, 'certifications', `${cert}.yml`);
+      if (!existsSync(certPath)) {
+        throw Error(`Certification file not found: ${certPath}`);
+      }
+      log(`=== Processing certification ${cert} ===`);
+      fullCurriculum.certifications.blocks[cert] = buildCertification(certPath);
     }
-    log(`=== Processing certification ${cert} ===`);
-    fullCurriculum.certifications.blocks[cert] = buildCertification(certPath);
   }
 
   return fullCurriculum;

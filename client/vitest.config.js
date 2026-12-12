@@ -3,7 +3,6 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    setupFiles: 'vitest-setup.js',
     // workaround: vitest-dev/vitest#10867
     execArgv: ['--no-experimental-webstorage'],
     projects: [
@@ -12,7 +11,8 @@ export default defineConfig({
         test: {
           include: '**/*.test.{jsx,tsx}',
           name: 'react',
-          environment: 'jsdom'
+          environment: 'jsdom',
+          setupFiles: 'vitest-setup.js'
         }
       },
       {
