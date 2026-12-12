@@ -167,7 +167,7 @@ jobs:
 
   build-e2e-api:
     name: Build E2E API (Container)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-26.04
 
     steps:
@@ -176,16 +176,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create Image
-        run: |
-          docker build \
-            -t fcc-api \
-            -f docker/api/Dockerfile .
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.4.1
+        with:
+          cleanup: false
 
-      - name: Save Image
-        run: docker save fcc-api > api-artifact.tar
+      - name: Create Image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: docker/api/Dockerfile
+          tags: fcc-api
+          outputs: ${{ github.event_name == 'pull_request' && 'type=docker,dest=api-artifact.tar' || 'type=cacheonly' }}
+          cache-from: type=gha,scope=e2e-api
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-api' || '' }}
 
       - name: Upload API Artifact
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: api-artifact
