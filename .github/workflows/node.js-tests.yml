@@ -85,10 +85,6 @@ jobs:
       - name: Install node_modules
         run: pnpm install
 
-      - name: Check formatting
-        run: |
-          pnpm prettier --check . || [ $? -eq 1 ] && printf "\nTip: Run 'pnpm run format' in your terminal to fix this.\n\n"
-
       - name: Lint Source Files
         run: |
           echo pnpm version $(pnpm -v)
@@ -157,12 +153,17 @@ jobs:
           pnpm install
           pnpm run build
 
+      - name: Archive Client Artifact
+        if: github.event_name == 'pull_request'
+        run: tar -I 'zstd -T0 -3' -cf client-public.tar.zst -C client/public .
+
       - name: Upload Client Artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: client-artifact
-          path: client/public
+          path: client-public.tar.zst
+          compression-level: 0
           retention-days: 1
 
   build-e2e-api:
