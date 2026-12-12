@@ -77,7 +77,7 @@ jobs:
           CLIENT_PID=$!
 
           (
-            docker load < api-artifact/api-artifact.tar
+            zstd -dc api-artifact/api-artifact.tar.zst | docker load
             rm -rf api-artifact
           ) &
           LOAD_PID=$!

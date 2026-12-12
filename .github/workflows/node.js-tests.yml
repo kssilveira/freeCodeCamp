@@ -90,13 +90,14 @@ jobs:
           echo pnpm version $(pnpm -v)
           pnpm lint
 
-      # This is populate the cache, otherwise local runs with upcoming changes
-      # will not benefit.
+      # Populate remote cache on main pushes; skip duplicate static lint pass on PRs
       - name: Set UPCOMING_CHANGES
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
 
       - name: Lint Upcoming Changes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           pnpm lint
 
@@ -192,12 +193,17 @@ jobs:
           cache-from: type=gha,scope=e2e-api
           cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=max,scope=e2e-api' || '' }}
 
+      - name: Compress API Artifact
+        if: github.event_name == 'pull_request'
+        run: zstd -T0 -3 --rm api-artifact.tar
+
       - name: Upload API Artifact
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: api-artifact
-          path: api-artifact.tar
+          path: api-artifact.tar.zst
+          compression-level: 0
           retention-days: 1
 
   e2e:
@@ -257,7 +263,7 @@ jobs:
       - name: Install Dependencies
         run: |
           echo pnpm version $(pnpm -v)
-          pnpm install
+          pnpm install --frozen-lockfile -F=@freecodecamp/curriculum... -F=./tools/challenge-parser... -F=.
 
       - name: Install Chrome for Puppeteer
         run: pnpm -F=curriculum install-puppeteer
@@ -316,7 +322,7 @@ jobs:
           docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
           MONGO_PID=$!
           echo pnpm version $(pnpm -v)
-          pnpm install
+          pnpm install --frozen-lockfile -F=@freecodecamp/api... -F=./tools/challenge-parser... -F=.
           wait "$MONGO_PID"
 
       - name: Run API Tests
