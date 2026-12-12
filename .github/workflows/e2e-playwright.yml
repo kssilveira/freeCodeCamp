@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   playwright-shard:
-    name: Run Playwright Tests (${{ matrix.browsers }}, shard ${{ matrix.shard }}/4)
+    name: Run Playwright Tests (${{ matrix.browsers }}, shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-26.04
     env:
       # These tests use Playwright's browser, not Puppeteer's.
@@ -17,7 +17,7 @@ jobs:
       matrix:
         # Extend this to include firefox and webkit once chromium is working.
         browsers: [chromium]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
       - name: Set Action Environment Variables
@@ -111,7 +111,7 @@ jobs:
         run: pnpm run seed:exams
 
       - name: Run playwright tests
-        run: pnpm run playwright:run --project=${{ matrix.browsers }} --shard=${{ matrix.shard }}/4
+        run: pnpm run playwright:run --project=${{ matrix.browsers }} --shard=${{ matrix.shard }}/8
 
       - uses: actions/upload-artifact@v7.0.1
         if: ${{ !cancelled() }}
