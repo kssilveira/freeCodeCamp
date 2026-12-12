@@ -167,9 +167,22 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+      - name: Archive Native API Artifact
+        if: github.event_name == 'pull_request'
+        run: tar -I 'zstd -T0 -3' -cf api-native.tar.zst api/dist curriculum/generated/curriculum.json packages/shared/dist
+
+      - name: Upload Native API Artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: api-native-artifact
+          path: api-native.tar.zst
+          compression-level: 0
+          retention-days: 1
+
   build-e2e-api:
     name: Build E2E API (Container)
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
 
     steps:
@@ -209,7 +222,7 @@ jobs:
   e2e:
     name: E2E
     if: github.event_name == 'pull_request'
-    needs: [build, build-e2e-api]
+    needs: [build]
     uses: ./.github/workflows/e2e-playwright.yml
     secrets: inherit
 
