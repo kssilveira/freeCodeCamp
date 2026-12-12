@@ -306,6 +306,7 @@ jobs:
         run: |
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
+          echo 'FCC_UPCOMING_ONLY=true' >> $GITHUB_ENV
 
       - name: Start MongoDB
         run: docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d
