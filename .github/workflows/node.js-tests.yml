@@ -254,13 +254,14 @@ jobs:
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           cat sample.env
 
-      - name: Start MongoDB
-        run: docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d
-
-      - name: Install Dependencies
+      - name: Start MongoDB and Install Dependencies
         run: |
+          set -euo pipefail
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          MONGO_PID=$!
           echo pnpm version $(pnpm -v)
           pnpm install
+          wait "$MONGO_PID"
 
       - name: Install Chrome for Puppeteer
         run: pnpm -F=curriculum install-puppeteer
@@ -315,13 +316,14 @@ jobs:
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
 
-      - name: Start MongoDB
-        run: docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d
-
-      - name: Install Dependencies
+      - name: Start MongoDB and Install Dependencies
         run: |
+          set -euo pipefail
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          MONGO_PID=$!
           echo pnpm version $(pnpm -v)
           pnpm install
+          wait "$MONGO_PID"
 
       - name: Install Chrome for Puppeteer
         run: pnpm -F=curriculum install-puppeteer
