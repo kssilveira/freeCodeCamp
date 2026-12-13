@@ -1,3 +1,4 @@
+// bench: track-b #71798 (e2e 1-spec)
 import { test, expect } from './fixtures/isolated-user';
 
 test.use({ userPreset: 'certified' });
