@@ -9,7 +9,7 @@ dashedName: review-linear-data-structures
 
 ## Arrays
 
-- **Static Arrays**: Have a fixed size determined at initialization. Elements are stored in adjacent memory locations, which makes access very efficient. Their size cannot be changed while the program is running.
+- **Static Arrays**: Have a fixed size set at initialization. Elements are stored in adjacent memory locations, which makes access very efficient. Their size cannot be changed while the program is running.
 
 - **Dynamic Arrays**: Can grow or shrink automatically while the program is running. When the array is full, its elements are copied into a new, larger array. The new size is chosen so that these expensive copies happen less frequently.
 
