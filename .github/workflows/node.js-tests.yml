@@ -12,6 +12,7 @@ on:
     branches:
       - 'main'
       - 'temp-**' # Temporary branches allowed on Upstream
+      - 'perf/track-b-affected'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.workflow_run.head_branch || github.ref }}
@@ -21,6 +22,36 @@ permissions:
   contents: read
 
 jobs:
+  detect-affected:
+    name: Detect Affected Scopes
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'renovate[bot]'
+    runs-on: ubuntu-26.04
+    outputs:
+      run_build: ${{ steps.detect.outputs.run_build }}
+      run_e2e_mode: ${{ steps.detect.outputs.run_e2e_mode }}
+      e2e_specs: ${{ steps.detect.outputs.e2e_specs }}
+      run_test_curriculum: ${{ steps.detect.outputs.run_test_curriculum }}
+      curriculum_blocks: ${{ steps.detect.outputs.curriculum_blocks }}
+      run_test_api: ${{ steps.detect.outputs.run_test_api }}
+      run_test_packages: ${{ steps.detect.outputs.run_test_packages }}
+      run_test_upcoming: ${{ steps.detect.outputs.run_test_upcoming }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Detect affected targets
+        id: detect
+        run: node .github/scripts/detect-affected.mjs --event "${{ github.event_name }}"
+
   lint:
     name: Lint
     # Skip PR runs for Renovate since push already triggered CI
@@ -104,12 +135,18 @@ jobs:
   # DONT REMOVE THIS JOB.
   build:
     name: Build
+    needs: detect-affected
     runs-on: ubuntu-26.04
     env:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
 
     steps:
+      - name: Skip Notice
+        if: needs.detect-affected.outputs.run_build != 'true'
+        run: echo "Skipping Build (no affected client/api/e2e targets for this PR)"
+
       - name: Checkout
+        if: needs.detect-affected.outputs.run_build == 'true'
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -117,7 +154,7 @@ jobs:
       - name: Turbo Local Cache
         uses: actions/cache@v6.1.0
         # prod branches should not use any caching
-        if: ${{ ! startsWith(github.ref_name, 'prod') }}
+        if: ${{ needs.detect-affected.outputs.run_build == 'true' && ! startsWith(github.ref_name, 'prod') }}
         with:
           path: .turbo
           # Scope keys per job to prevent Build from blocking Test cache writes,
@@ -129,37 +166,42 @@ jobs:
             turbo-build-main-
 
       - name: Use Node.js
+        if: needs.detect-affected.outputs.run_build == 'true'
         uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .nvmrc
 
       - name: Install pnpm
+        if: needs.detect-affected.outputs.run_build == 'true'
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
 
       - name: Setup Turbo Cache
+        if: needs.detect-affected.outputs.run_build == 'true'
         uses: ./.github/actions/setup-turbo-cache
         with:
           turbo-token: ${{ secrets.TURBO_TOKEN }}
           turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Set freeCodeCamp Environment Variables
+        if: needs.detect-affected.outputs.run_build == 'true'
         run: |
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
 
       - name: Install and Build
+        if: needs.detect-affected.outputs.run_build == 'true'
         run: |
           pnpm install
           pnpm run build
 
       - name: Archive Client Artifact
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.detect-affected.outputs.run_build == 'true'
         run: tar -I 'zstd -T0 -3' -cf client-public.tar.zst -C client/public .
 
       - name: Upload Client Artifact
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && needs.detect-affected.outputs.run_build == 'true'
         uses: actions/upload-artifact@v7.0.1
         with:
           name: client-artifact
@@ -169,7 +211,8 @@ jobs:
 
   build-e2e-api:
     name: Build E2E API (Container)
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: detect-affected
+    if: (github.event_name == 'pull_request' && needs.detect-affected.outputs.run_e2e_mode != 'none') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-26.04
 
     steps:
@@ -208,13 +251,18 @@ jobs:
 
   e2e:
     name: E2E
-    if: github.event_name == 'pull_request'
-    needs: [build, build-e2e-api]
+    needs: [detect-affected, build, build-e2e-api]
+    if: always() && github.event_name == 'pull_request' && needs.detect-affected.result == 'success' && needs.build.result == 'success' && (needs.build-e2e-api.result == 'success' || needs.build-e2e-api.result == 'skipped')
     uses: ./.github/workflows/e2e-playwright.yml
+    with:
+      mode: ${{ needs.detect-affected.outputs.run_e2e_mode }}
+      specs: ${{ needs.detect-affected.outputs.e2e_specs }}
     secrets: inherit
 
   test-curriculum:
     name: Test - Curriculum (shard ${{ matrix.shard }}/4)
+    needs: detect-affected
+    if: needs.detect-affected.outputs.run_test_curriculum == 'full'
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -271,8 +319,65 @@ jobs:
       - name: Run Curriculum Tests
         run: pnpm turbo -F=@freecodecamp/curriculum test -- --shard=${{ matrix.shard }}/4
 
+  test-curriculum-affected:
+    name: Test - Curriculum (affected)
+    needs: detect-affected
+    if: needs.detect-affected.outputs.run_test_curriculum == 'blocks' && needs.detect-affected.outputs.curriculum_blocks != ''
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Turbo Local Cache
+        uses: actions/cache@v6.1.0
+        if: ${{ ! startsWith(github.ref_name, 'prod') }}
+        with:
+          path: .turbo
+          key: turbo-test-curriculum-affected-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            turbo-test-curriculum-affected-${{ github.ref_name }}-
+            turbo-test-main-
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.0.10
+        id: pnpm-install
+        with:
+          run_install: false
+
+      - name: Setup Turbo Cache
+        uses: ./.github/actions/setup-turbo-cache
+        with:
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
+
+      - name: Set Environment variables
+        run: |
+          sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
+          echo "FCC_BLOCK=${{ needs.detect-affected.outputs.curriculum_blocks }}" >> $GITHUB_ENV
+
+      - name: Install Dependencies
+        run: |
+          echo pnpm version $(pnpm -v)
+          pnpm install --frozen-lockfile -F=@freecodecamp/curriculum... -F=./tools/challenge-parser... -F=.
+
+      - name: Install Chrome for Puppeteer
+        run: pnpm -F=curriculum install-puppeteer
+
+      - name: Run Affected Curriculum Tests
+        run: pnpm turbo -F=@freecodecamp/curriculum test
+
   test-api:
     name: Test - API
+    needs: detect-affected
+    if: needs.detect-affected.outputs.run_test_api == 'true'
     runs-on: ubuntu-26.04
     env:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
@@ -330,6 +435,8 @@ jobs:
 
   test-packages:
     name: Test - Client & Packages
+    needs: detect-affected
+    if: needs.detect-affected.outputs.run_test_packages == 'true'
     runs-on: ubuntu-26.04
     env:
       PUPPETEER_SKIP_DOWNLOAD: 'true'
@@ -383,24 +490,48 @@ jobs:
 
   test:
     name: Test
-    needs: [test-curriculum, test-api, test-packages]
+    needs:
+      [
+        detect-affected,
+        test-curriculum,
+        test-curriculum-affected,
+        test-api,
+        test-packages
+      ]
     if: always()
     runs-on: ubuntu-26.04
 
     steps:
       - name: Verify Test Jobs
         run: |
-          if [ "${{ needs.test-curriculum.result }}" != "success" ] || [ "${{ needs.test-api.result }}" != "success" ] || [ "${{ needs.test-packages.result }}" != "success" ]; then
-            echo "Test jobs failed (curriculum=${{ needs.test-curriculum.result }}, api=${{ needs.test-api.result }}, packages=${{ needs.test-packages.result }})"
+          if [ "${{ needs.detect-affected.result }}" != "success" ]; then
+            echo "detect-affected failed (result=${{ needs.detect-affected.result }})"
             exit 1
           fi
+          for res in \
+            "curriculum=${{ needs.test-curriculum.result }}" \
+            "curriculum_affected=${{ needs.test-curriculum-affected.result }}" \
+            "api=${{ needs.test-api.result }}" \
+            "packages=${{ needs.test-packages.result }}"; do
+            val="${res#*=}"
+            if [ "$val" != "success" ] && [ "$val" != "skipped" ]; then
+              echo "Test job failed ($res)"
+              exit 1
+            fi
+          done
 
   test-upcoming:
     name: Test - Upcoming Changes
+    needs: detect-affected
     runs-on: ubuntu-26.04
 
     steps:
+      - name: Skip Notice
+        if: needs.detect-affected.outputs.run_test_upcoming != 'true'
+        run: echo "Skipping Test - Upcoming Changes (no affected upcoming blocks or non-curriculum PR)"
+
       - name: Checkout
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -408,7 +539,7 @@ jobs:
       - name: Turbo Local Cache
         uses: actions/cache@v6.1.0
         # prod branches should not use any caching
-        if: ${{ ! startsWith(github.ref_name, 'prod') }}
+        if: ${{ needs.detect-affected.outputs.run_test_upcoming == 'true' && ! startsWith(github.ref_name, 'prod') }}
         with:
           path: .turbo
           # Scope keys per job and fall back only to this job's base/main cache
@@ -420,42 +551,62 @@ jobs:
             turbo-test-upcoming-main-
 
       - name: Use Node.js
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         uses: actions/setup-node@v7.1.0
         with:
           node-version-file: .nvmrc
 
       - name: Install pnpm
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         uses: pnpm/action-setup@v6.0.10
         id: pnpm-install
         with:
           run_install: false
 
       - name: Setup Turbo Cache
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         uses: ./.github/actions/setup-turbo-cache
         with:
           turbo-token: ${{ secrets.TURBO_TOKEN }}
           turbo-signature-key: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
 
       - name: Set Environment variables
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         run: |
           sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
           echo 'SHOW_UPCOMING_CHANGES=true' >> $GITHUB_ENV
           echo 'FCC_UPCOMING_ONLY=true' >> $GITHUB_ENV
+          if [ "${{ needs.detect-affected.outputs.run_test_curriculum }}" = "blocks" ] && [ -n "${{ needs.detect-affected.outputs.curriculum_blocks }}" ]; then
+            echo "FCC_BLOCK=${{ needs.detect-affected.outputs.curriculum_blocks }}" >> $GITHUB_ENV
+          fi
 
       - name: Start MongoDB and Install Dependencies
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         run: |
           set -euo pipefail
-          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
-          MONGO_PID=$!
-          echo pnpm version $(pnpm -v)
-          pnpm install
-          wait "$MONGO_PID"
+          if [ "${{ needs.detect-affected.outputs.run_test_curriculum }}" = "blocks" ]; then
+            echo pnpm version $(pnpm -v)
+            pnpm install --frozen-lockfile -F=@freecodecamp/curriculum... -F=./tools/challenge-parser... -F=.
+          else
+            docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+            MONGO_PID=$!
+            echo pnpm version $(pnpm -v)
+            pnpm install
+            wait "$MONGO_PID"
+          fi
 
       - name: Install Chrome for Puppeteer
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
         run: pnpm -F=curriculum install-puppeteer
 
       - name: Run Tests
-        run: pnpm test
+        if: needs.detect-affected.outputs.run_test_upcoming == 'true'
+        run: |
+          if [ "${{ needs.detect-affected.outputs.run_test_curriculum }}" = "blocks" ]; then
+            pnpm turbo -F=@freecodecamp/curriculum test
+          else
+            pnpm test
+          fi
 
   test-localization:
     name: Test - i18n

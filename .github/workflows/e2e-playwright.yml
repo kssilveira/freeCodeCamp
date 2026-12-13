@@ -1,6 +1,15 @@
 name: CI - E2E - Playwright
 on:
   workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: false
+        default: 'full'
+      specs:
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -8,6 +17,7 @@ permissions:
 jobs:
   playwright-shard:
     name: Run Playwright Tests (${{ matrix.browsers }}, shard ${{ matrix.shard }}/4)
+    if: inputs.mode == 'full'
     runs-on: ubuntu-26.04
     env:
       # These tests use Playwright's browser, not Puppeteer's.
@@ -120,9 +130,121 @@ jobs:
           path: e2e/playwright/reporter
           retention-days: 7
 
+  playwright-affected:
+    name: Run Playwright Tests (${{ matrix.browsers }}, affected)
+    if: inputs.mode == 'specs' && inputs.specs != ''
+    runs-on: ubuntu-26.04
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        browsers: [chromium]
+
+    steps:
+      - name: Set Action Environment Variables
+        run: |
+          echo "GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> $GITHUB_ENV
+
+      - name: Checkout Source Files
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download Client Artifact
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: client-artifact
+          path: client-artifact
+
+      - name: Checkout client-config
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: freeCodeCamp/client-config
+          path: client-config
+          persist-credentials: false
+
+      - name: Download Api Artifact
+        uses: actions/download-artifact@v8.0.1
+        with:
+          name: api-artifact
+          path: api-artifact
+
+      - name: Use Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6.0.10
+        id: pnpm-install
+        with:
+          run_install: false
+
+      - name: Set freeCodeCamp Environment Variables (needed by api)
+        run: |
+          sed '/^[[:space:]]*#/d; /^$/d' sample.env >> $GITHUB_ENV
+          cp sample.env .env # for docker compose
+
+      - name: Prepare E2E environment and start apps
+        run: |
+          set -euo pipefail
+
+          (
+            mkdir -p client/public
+            tar -I zstd -xf client-artifact/client-public.tar.zst -C client/public
+            rm -rf client-artifact
+            cp client-config/serve.json client/public/serve.json
+          ) &
+          CLIENT_PID=$!
+
+          (
+            zstd -dc api-artifact/api-artifact.tar.zst | docker load
+            rm -rf api-artifact
+          ) &
+          LOAD_PID=$!
+
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml up -d &
+          COMPOSE_PID=$!
+
+          pnpm install
+          pnpm exec playwright install --with-deps --only-shell ${{ matrix.browsers }}
+
+          wait "$CLIENT_PID"
+          wait "$LOAD_PID"
+          wait "$COMPOSE_PID"
+
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.ports.yml -f docker/docker-compose.e2e.yml up -d api
+          pnpm run serve:client-ci >/tmp/client-serve.log 2>&1 &
+
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8000 >/dev/null && curl -sf http://127.0.0.1:3000/status/ready >/dev/null; then
+              break
+            fi
+            if [ "$i" -eq 60 ]; then
+              echo "Timed out waiting for client/api readiness"
+              cat /tmp/client-serve.log || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Seed Exam Data
+        run: pnpm run seed:exams
+
+      - name: Run affected playwright tests
+        run: pnpm run playwright:run --project=${{ matrix.browsers }} ${{ inputs.specs }}
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.browsers }}-affected
+          path: e2e/playwright/reporter
+          retention-days: 7
+
   playwright-run:
     name: Run Playwright Tests
-    needs: playwright-shard
+    needs: [playwright-shard, playwright-affected]
     if: always()
     runs-on: ubuntu-26.04
     strategy:
@@ -133,7 +255,15 @@ jobs:
     steps:
       - name: Verify Playwright Shards
         run: |
-          if [ "${{ needs.playwright-shard.result }}" != "success" ]; then
+          if [ "${{ inputs.mode }}" = "none" ]; then
+            echo "Skipping Playwright E2E (no affected E2E specs for this PR)"
+            exit 0
+          elif [ "${{ inputs.mode }}" = "specs" ]; then
+            if [ "${{ needs.playwright-affected.result }}" != "success" ]; then
+              echo "Affected Playwright job failed (result: ${{ needs.playwright-affected.result }})"
+              exit 1
+            fi
+          elif [ "${{ needs.playwright-shard.result }}" != "success" ]; then
             echo "Playwright shards failed (result: ${{ needs.playwright-shard.result }})"
             exit 1
           fi
